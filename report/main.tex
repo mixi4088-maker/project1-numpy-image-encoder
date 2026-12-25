@@ -1,0 +1,415 @@
+% ============================================================
+%  深圳大学实验报告模板（SZU Experiment Report Template）
+% Project 1: Reproduce the OpenCLIP ViT-B/32 image encoder in NumPy
+% Compile with XeLaTeX on Overleaf.
+% ============================================================
+
+\documentclass[a4paper,12pt]{article}
+
+% ----------------------------
+% 中文与字体支持
+% ----------------------------
+\usepackage{fontspec}    % 字体支持
+\usepackage{xeCJK}       % 中文字体支持
+\setCJKmainfont{Noto Serif CJK SC} % 设置中文字体（Overleaf自带Noto字体）
+
+% ----------------------------
+% 页面设置与常用宏包
+% ----------------------------
+\usepackage{geometry}    % 页面边距控制
+\geometry{left=1in, right=1in, top=1in, bottom=1in}
+
+\usepackage{longtable}   % 支持长表格
+\usepackage{graphicx}    % 插入图片
+\usepackage{fancyhdr}    % 页眉页脚控制
+\usepackage{tikz}        % 绘制框线等图形
+\usetikzlibrary{calc, arrows.meta} % 坐标计算与箭头样式
+\usepackage{verbatim}    % 显示代码块
+\usepackage{float}       % 控制图片浮动位置（[H]参数）
+\usepackage{booktabs}    % 三线表
+\usepackage{amsmath}     % 数学公式
+\usepackage{xcolor}      % 代码高亮配色
+\usepackage{listings}    % 代码高亮环境
+\usepackage[hidelinks]{hyperref} % clickable URL
+
+% Code highlighting (syntax-colored Python listings, no shell-escape required)
+\definecolor{codebg}{HTML}{F5F7FA}
+\definecolor{codekw}{HTML}{1F4E99}
+\definecolor{codecmt}{HTML}{2B7A5B}
+\definecolor{codestr}{HTML}{C05621}
+\definecolor{codenum}{HTML}{7B4AA8}
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecmt}\itshape,
+  stringstyle=\color{codestr},
+  numberstyle=\tiny\color{gray},
+  numbers=left,
+  numbersep=6pt,
+  frame=lines,
+  framesep=4pt,
+  rulecolor=\color{gray!50},
+  backgroundcolor=\color{codebg},
+  breaklines=true,
+  breakatwhitespace=true,
+  showstringspaces=false,
+  xleftmargin=8pt,
+  literate={~}{$\sim$}1,
+}
+
+% ----------------------------
+% 页眉页脚设置
+% ----------------------------
+% \pagestyle{fancy}
+\fancyhf{} % 清空默认页眉页脚
+% \fancyhead[L]{深圳大学实验报告} % 左侧页眉文字
+\fancyhead[C]{} % 中间空
+\fancyhead[R]{} % 右侧空
+
+% ============================================================
+%                      文档开始
+% ============================================================
+
+\begin{document}
+
+% ============================================================
+% 封面页
+% ============================================================
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    \Huge{\textbf{深 \ 圳 \ 大 \ 学 \ 实 \ 验  \ 报 \ 告}}\\[1.5cm]
+
+    {\Large\textbf{课程名称}\quad\underline{\makebox[8cm][c]{Python程序设计}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{项目名称}}
+\underline{\makebox[8cm][c]{Project 1: NumPy 图像编码器}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{学 \quad \quad 院}}
+\underline{\makebox[8cm][c]{人工智能学院}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{专 \quad \quad 业}}
+\underline{\makebox[8cm][c]{人工智能}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{指导教师}}
+\underline{\makebox[8cm][c]{舒婷}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{报 \quad 告 \quad 人}}
+\underline{\makebox[3cm][c]{何秉宪}}
+\hspace{0.5cm}
+\textbf{学号}
+\underline{\makebox[3cm][c]{2025681013}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{实验时间}}
+\underline{\makebox[8cm][c]{2026年11月22日}}}\\[0.5cm]
+{\Large
+\noindent\makebox[3.2cm][l]{\textbf{提交时间}}
+\underline{\makebox[8cm][c]{2026年12月25日}}}\\[1.5cm]
+
+    \vfill
+    \Large{\textbf{教务处制}}
+\end{titlepage}
+
+\newpage
+
+% ============================================================
+% 正文部分
+% ============================================================
+
+\section{Objectives}
+The goal of Project~1 is to reproduce the image tower of OpenCLIP ViT-B/32
+using \textbf{only NumPy}, with no PyTorch, GPU or network access. Given ten
+preprocessed $224\times224$ RGB images and the 152 supplied visual tensors
+$\theta$, the completed \texttt{ImageEncoder} must produce one $L_2$-normalized
+512-dimensional CLS output token per image that numerically matches an
+independent FP32 reference (tolerance: $\text{atol}=2\times10^{-5}$,
+$\text{rtol}=2\times10^{-4}$). Beyond numerical accuracy, the exercise trains
+array-shape reasoning: reshaping and axis transposition for patches and heads,
+broadcasting for normalization and residuals, and matrix multiplication for
+linear projections. The finished module is designed to be copied directly into
+the final project's image tower.
+
+\section{Overview}
+The encoder is implemented as six assessed TODO groups following the lecture's
+calculation order:
+\begin{enumerate}
+    \item \textbf{Tokenization (TODO-01, TODO-05):} split the image into a
+    $7\times7$ grid of $32\times32$ RGB patches, flatten each patch in
+    $(C,H,W)$ order, project with \texttt{visual.conv1.weight} (no bias),
+    prepend the learned CLS row and add the $[50,768]$ positional embedding.
+    \item \textbf{Transformer (TODO-02, TODO-03, TODO-04):} split Q/K/V into
+    12 heads of width 64, compute scaled dot-product attention, merge heads,
+    project back, and apply the MLP with two residual shortcuts; repeat over
+    12 pre-norm blocks.
+    \item \textbf{Output head (TODO-06):} take token~0 (CLS), apply the
+    separate post-Norm, multiply by \texttt{visual.proj} ($[768,512]$, stored
+    as $[in,out]$), and rescale to unit length.
+\end{enumerate}
+
+\begin{figure}[H]
+    \centering
+    \begin{tikzpicture}[scale=0.9, transform shape, >=Latex,
+        box/.style={rounded corners=4pt, draw=#1!70!black, fill=#1!14,
+                    align=center, inner sep=4pt, font=\small},
+        io/.style={rounded corners=2pt, draw=gray!70, fill=gray!8,
+                   align=center, inner sep=4pt, font=\footnotesize\ttfamily},
+        tag/.style={circle, draw=white, fill=#1, text=white,
+                    font=\bfseries\footnotesize, inner sep=1pt},
+        arr/.style={-{Latex[length=2mm]}, thick, gray!65},
+      ]
+      % Row 1: tokenization
+      \node[io] (img) at (1.6,4.0) {[B,3,224,224]};
+      \node[box=blue] (patch) at (4.6,4.0) {Patchify\\$7\times7$, $32\times32$};
+      \node[tag=blue] (t1) at (3.45,4.62) {1};
+      \node[io] (p2) at (7.5,4.0) {[B,49,3072]};
+      \node[box=teal] (emb) at (10.3,4.0) {Linear + CLS\\+ Positions};
+      \node[tag=teal] (t5) at (9.15,4.62) {5};
+      \node[io] (p3) at (13.4,4.0) {[B,50,768]};
+
+      \draw[arr] (img) -- (patch);
+      \draw[arr] (patch) -- (p2);
+      \draw[arr] (p2) -- (emb);
+      \draw[arr] (emb) -- (p3);
+
+      % Row 2: transformer stack and output head
+      \node[box=orange] (blk) at (1.6,2.0) {Pre-Norm +\\$12\times$ Block};
+      \node[io] (p4) at (4.6,2.0) {[B,50,768]};
+      \node[box=purple] (head) at (7.5,2.0) {CLS + Post-Norm\\+ Proj + L2};
+      \node[tag=purple] (t6) at (6.35,2.62) {6};
+      \node[io] (out) at (10.3,2.0) {[B,512]};
+
+      \draw[arr] (p3.south) -- ++(0,-0.42) -- (1.6,3.55) -- (blk.north);
+      \draw[arr] (blk) -- (p4);
+      \draw[arr] (p4) -- (head);
+      \draw[arr] (head) -- (out);
+
+      % Zoomed block frame
+      \draw[rounded corners=6pt, draw=gray!45, fill=gray!3, line width=0.8pt]
+        (0.25,0.55) rectangle (17.15,-1.85);
+      \node[anchor=north west, font=\small\bfseries, text=gray!60!black]
+        at (0.45,0.38) {Inside one Transformer block (TODO-2/3/4)};
+
+      \node[box=teal] (n1) at (1.35,-0.65) {LN$_1$};
+      \node[box=orange] (qkv) at (4.05,-0.65)
+        {QKV + split heads\\TODO-2: $[B,H,N,64]$};
+      \node[box=orange] (att) at (7.95,-0.65)
+        {$\mathrm{softmax}(QK^\top/\sqrt{64})V$\\merge + out proj\\TODO-3};
+      \node[circle, draw=gray!70, fill=white, minimum size=0.52cm]
+        (r1) at (10.65,-0.65) {\small$+$};
+      \node[box=teal] (n2) at (12.0,-0.65) {LN$_2$};
+      \node[box=purple] (mlp) at (14.15,-0.65) {GELU MLP\\TODO-4};
+      \node[circle, draw=gray!70, fill=white, minimum size=0.52cm]
+        (r2) at (16.45,-0.65) {\small$+$};
+
+      \draw[arr] (0.3,-0.65) -- (n1.west);
+      \draw[arr] (n1) -- (qkv);
+      \draw[arr] (qkv) -- (att);
+      \draw[arr] (att) -- (r1);
+      \draw[arr] (r1) -- (n2);
+      \draw[arr] (n2) -- (mlp);
+      \draw[arr] (mlp) -- (r2);
+      \draw[arr] (r2.east) -- (17.1,-0.65);
+      \draw[arr] (r2.south) -- ++(0,-0.85) -- (10.65,-1.5) -- (r1.south);
+    \end{tikzpicture}
+    \caption{End-to-end NumPy forward pipeline with tensor shapes and the six
+    TODO groups (numbered badges). All stored linear weights use $[out,in]$
+    layout except \texttt{visual.proj}, which is $[in,out]$.}
+    \label{fig:pipeline}
+\end{figure}
+
+\section{Implementations}
+All operations keep \texttt{float32} and rely on broadcasting, \texttt{reshape},
+\texttt{transpose}, \texttt{swapaxes}, \texttt{concatenate} and matrix products.
+Listing~\ref{lst:core} highlights the key NumPy expressions used for patch
+extraction, head splitting and scaled attention.
+
+\begin{lstlisting}[caption={Highlighted core code from \texttt{image\_encoder.py}
+(TODO-01/02/03).}, label={lst:core}]
+# TODO-01: [B,3,224,224] -> [B,49,3072]; row-major 7x7 grid, C,H,W flatten
+patches = images.reshape(B, C, 7, 32, 7, 32)
+patches = patches.transpose(0, 2, 4, 1, 3, 5)   # [B,gh,gw,C,ph,pw]
+return patches.reshape(B, 49, 3072)
+
+# TODO-02: [B,N,D] -> [B,H,N,D/H], H=12, D/H=64; token order preserved
+x_heads = x.reshape(B, N, self.heads, self.head_dim)
+return x_heads.transpose(0, 2, 1, 3)
+
+# TODO-03a/b/c: scaled dot-product attention, merge, output projection
+scores = (q @ np.swapaxes(k, -1, -2)) / np.sqrt(np.float32(self.head_dim))
+coefficients = attention_weights(scores)        # supplied stable softmax
+context = coefficients @ v                      # [B,H,N,64]
+merged = context.transpose(0, 2, 1, 3).reshape(B, N, self.width)
+return merged @ self.out_weight.T + self.out_bias
+\end{lstlisting}
+
+The remaining groups follow the same conventions:
+\begin{itemize}
+    \item \textbf{TODO-04 (block):} $\mathrm{residual}=x+\mathrm{Attn}(\mathrm{LN}_1(x))$;
+    $u=\mathrm{LN}_2(\mathrm{residual})$;
+    $\mathrm{out}=\mathrm{residual}+\mathrm{GELU}(uW_1^\top+b_1)W_2^\top+b_2$.
+    The supplied exact \texttt{erf}-based GELU and $\epsilon=10^{-5}$ in
+    LayerNorm are essential for matching the checkpoint.
+    \item \textbf{TODO-05 (embed):} \texttt{patches @ patch\_weight.T} with no
+    bias, then \texttt{np.concatenate([cls, patch\_tokens], axis=1) +
+    self.position}.
+    \item \textbf{TODO-06 (output):} \texttt{tokens[:,0,:]}, \texttt{post\_norm},
+    \texttt{@ self.projection} (no transpose), then the supplied
+    \texttt{unit\_vector}.
+\end{itemize}
+
+\section{Results}
+Running \texttt{python check.py --stage all} verifies all 152 tensor hashes and
+reports the per-stage errors in Table~\ref{tab:errors}; every stage passes with
+a large margin. The generated \texttt{output\_tokens.npz} has shape
+$(10,512)$, finite \texttt{float32} values, and $\Vert t_i\Vert_2=1.000000$
+for all ten rows. Figure~\ref{fig:result} visualizes the ten inputs together
+with their $10\times10$ cosine-similarity matrix: the diagonal is exactly~1
+while off-diagonal similarities lie in $[0.4624,0.6739]$ (mean~0.5721),
+confirming that distinct images yield distinct, properly normalized
+embeddings. The \texttt{batch} stage additionally confirms identical results
+under reordered and duplicated inputs ($[1,0,1]$). All 12 practice exercises
+in \texttt{practice/project1\_exercises.pdf} are solved and printed by
+\texttt{numpy\_homework.py}.
+
+\begin{table}[H]
+    \centering
+    \caption{Per-stage numerical errors against the independent FP32 reference
+    (\texttt{check.py --stage all}); all stages PASS.}
+    \label{tab:errors}
+    \begin{tabular}{l l r r r}
+        \toprule
+        Stage & Output shape & max abs & mean abs & atol / rtol \\
+        \midrule
+        assets       & 152 tensors, 10 images & ---      & ---      & exact SHA-256 \\
+        preprocess   & (10,3,224,224)         & 0.000e+0 & 0.000e+0 & 2e-6 / 2e-4 \\
+        patches      & (2,49,3072)            & 0.000e+0 & 0.000e+0 & 2e-4 / 2e-4 \\
+        tokens       & (2,50,768)             & 4.005e-5 & 1.289e-6 & 2e-4 / 2e-4 \\
+        block0       & (2,50,768)             & 7.063e-6 & 3.250e-7 & 2e-4 / 2e-4 \\
+        last\_tokens & (2,50,768)             & 4.768e-5 & 2.696e-6 & 2e-4 / 2e-4 \\
+        output       & (10,512)               & 5.439e-7 & 8.311e-8 & 2e-5 / 2e-4 \\
+        batch        & (3,512)                & 4.619e-7 & 7.632e-8 & 2e-5 / 2e-4 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\linewidth]{figs/results_illustration.png}
+    \caption{The ten supplied images (top) and the cosine-similarity matrix of
+    the reproduced 512-D output tokens (bottom), with verification summary.
+    Generated from \texttt{output\_tokens.npz}.}
+    \label{fig:result}
+\end{figure}
+
+\section{Discussion}
+\textbf{Shape change explained.} Patchification turns $[B,3,224,224]$ into
+$[B,3,7,32,7,32]$ by splitting the spatial axes into grid and within-patch
+axes. The transpose $(0,2,4,1,3,5)$ produces $[B,7,7,3,32,32]$, so the
+$49$ patch rows follow a left-to-right, top-to-bottom scan while each patch
+flattens $C,H,W$; a final reshape yields $[B,49,3072]$. Concatenating the CLS
+row and adding $[50,768]$ positions gives $[B,50,768]$. Inside attention,
+$[B,N,768]$ is split into $[B,12,N,64]$ and scores become $[B,12,N,N]$ before
+merging back to $[B,N,768]$.
+
+\textbf{Bug fixed.} The miniature companion in \texttt{transformer\_steps.py}
+uses 2-D $k$ and writes \texttt{q @ k.T}. Copying \texttt{k.T} to the real 4-D
+tensor \texttt{k} of shape $[B,12,50,64]$ would reverse the batch and head
+axes and raise a shape error. Replacing it with
+\texttt{np.swapaxes(k, -1, -2)} swaps only the last two axes and preserves
+batch/head grouping, after which \texttt{block0} matched the reference at
+$7.063\times10^{-6}$. A second pitfall avoided was transposing
+\texttt{visual.proj}: unlike the $[out,in]$ linear weights, it is already
+stored as $[768,512]$.
+
+\textbf{Performance and limitations.} The dominant cost is the supplied
+Python-loop \texttt{erf} GELU over $10\times50\times3072\times12\approx18.4$
+million scalars per forward pass; a vectorized erf implementation would speed
+up inference, but the provided helper was intentionally kept unchanged so that
+the numerical contract and final-project reuse remain intact. No parameter
+updates are performed.
+
+\textbf{Contributions and assistance.} I implemented all six TODO groups, the
+12 practice solutions, the reproduction notes and this report, including the
+axis-order analysis and debugging above. The course supplied the starter,
+\texttt{helpers.py}, preprocessing, weights and reference arrays. I consulted
+\texttt{PPT-CODE-MAP.txt} and the miniature \texttt{transformer\_steps.py} for
+the computation order, and used an AI coding assistant to help draft comments
+and report wording; no PyTorch forward, external model code or cached reference
+values are used in the encoder.
+
+\textbf{Reproduction and code link.} \texttt{README.md} in the project folder
+lists the exact commands (\texttt{python check.py --stage all},
+\texttt{python run.py --output output\_tokens.npz},
+\texttt{python numpy\_homework.py}) and the measured errors. The GitHub
+repository link for this submission is:
+\url{https://github.com/mixi4088-maker/project1-numpy-image-encoder}
+The repository contains \texttt{image\_encoder.py}, \texttt{helpers.py},
+\texttt{README.md}, \texttt{numpy\_homework.py} and the report; the large
+supplied weight and reference files are intentionally excluded. Compile this
+report on Overleaf with XeLaTeX.
+
+\newpage
+
+% ============================================================
+% 批阅与成绩评定页
+% ============================================================
+
+% 绘制正文外框（包含批阅区域）
+\begin{tikzpicture}[remember picture, overlay]
+  \draw[thick]
+    ($(current page.north west)+(2cm,-3cm)$)
+    rectangle
+    ($(current page.south east)+(-2cm,3.5cm)$);
+\end{tikzpicture}
+
+\vspace{1cm}
+
+% 批阅区
+\noindent \textbf{指导教师批阅意见：}
+\vspace{6cm}
+\hfill
+
+\vspace{1cm}
+
+\noindent \textbf{成绩评定：}
+\vspace{2cm}
+\hfill
+
+\vspace{1cm}
+
+\noindent
+\hfill
+\textbf{指导教师签字：}\quad\quad\quad\quad\quad\\[0.5cm]
+
+\hfill
+\textbf{年}\quad\quad
+\textbf{月}\quad\quad
+\textbf{日}\quad
+
+\vspace{1cm}
+
+% 备注部分
+\noindent \textbf{备注：}
+
+% 框外的注释
+\begin{tikzpicture}[remember picture, overlay]
+  \node[
+    anchor=north west,
+    inner sep=0pt,
+    text width=\dimexpr\paperwidth-4cm\relax
+  ] at ($(current page.south west)+(2cm,3.1cm)$) {
+    \begin{minipage}{\dimexpr\paperwidth-4cm\relax}
+      \small
+      \noindent
+      \textbf{注：}\;1、报告内的项目或内容设置，可根据实际情况加以调整和补充。\\[0.2cm]
+      \phantom{\textbf{注：}\;}2、教师批改学生实验报告时间应在学生提交实验报告时间后 10 日内。
+    \end{minipage}
+  };
+\end{tikzpicture}
+
+% ============================================================
+%                      文档结束
+% ============================================================
+
+\end{document}
